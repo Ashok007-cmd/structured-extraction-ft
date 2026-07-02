@@ -92,3 +92,16 @@ jobs:
           tags: structured-extraction-ft:ci-test
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Only Dockerfile.serve was smoke-tested here; the training Dockerfile
+      # had zero PR-time validation and only ever got built on push to main
+      # via docker-publish.yml — a much slower feedback loop.
+      - name: Build training image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          tags: structured-extraction-ft-train:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

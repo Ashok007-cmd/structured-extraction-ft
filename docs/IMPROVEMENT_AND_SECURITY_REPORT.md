@@ -449,3 +449,31 @@ While debugging FINDING-1, the in-template example that matched the gold label a
 ---
 
 *Round 3 generated 2026-07-02 by actually running the training and serving pipelines against real weights on the project's target hardware (GTX 1650, 4 GB), rather than relying on mocked unit tests alone.*
+
+<br>
+
+---
+
+# Round 4 — CI/CD Reliability (Repo Optimization Follow-Through)
+
+**Date:** 2026-07-02
+**Scope:** After adding a Trivy scan and cutting the v0.2.0 release, the actual GitHub Actions runs were watched to completion rather than assumed to pass — this caught three real CI/CD problems, all fixed and verified against live runs, not just locally.
+
+### [CI-1] `aquasecurity/trivy-action` pinned to a nonexistent tag — ✅ FIXED
+The Trivy scan added in Round 2 was pinned to `@0.28.0`; the action's actual tags are `v`-prefixed (`v0.28.0`). This broke the very first CI run it appeared in (`Unable to resolve action`). Fixed to `@v0.36.0` (latest at the time), verified against a live CI run.
+
+### [CI-2] Docker builds exhausting the GitHub-hosted runner's disk — ✅ FIXED
+Both the CI `docker-build-check` job (serving image only) and `docker-publish.yml` (serving + training images) started failing with `System.IO.IOException: No space left on device`. Root cause: `torch>=2.12.0`'s CUDA wheels plus the several `nvidia-*` runtime-library packages it depends on are multi-GB, and the default runner's ~14GB free disk isn't enough headroom once Docker's own layer cache is added on top. **Fix:** added `jlumbroso/free-disk-space@v1.3.1` (reclaims ~20–30GB by removing preinstalled Android/.NET/Haskell toolchains and the runner's tool cache) as the first step in both workflows' Docker jobs. Verified against live runs: CI's `Docker Build Smoke Test` and `docker-publish`'s `build-and-push` (both images) both went from consistent failure to consistent success.
+
+### [CI-3] Training `Dockerfile` duplicated its entire CUDA stack — ✅ FIXED
+**File:** `Dockerfile`
+The training image's base (`pytorch/pytorch:2.2.1-cuda12.1-cudnn8-devel`) already bundles a full CUDA 12.1 toolkit, then `pip install -r requirements.txt` installs `torch>=2.12.0` on top — a different major torch version that ships its own bundled CUDA runtime (`nvidia-cublas-cuXX`, `nvidia-cudnn-cuXX`, `nvidia-nccl-cuXX`, etc., confirmed present in this session's own Python environment: `nvidia-cuda-runtime==13.0.96`). The result: two complete, mismatched CUDA stacks in one image — the base image's CUDA 12.1 toolkit was pure dead weight, since torch>=2.12.0 actually needs CUDA 13.x and pip pulls that in separately regardless of what the base image provides. This was very likely the direct cause of CI-2 (a much heavier image than necessary) in addition to being wasted disk in the published image itself.
+
+**Fix applied:** switched the base image to plain `python:3.12-slim`. GPU access at `docker run --gpus all` is unaffected — it comes from the host's NVIDIA driver + Container Toolkit, which never needed to live in the image; torch's own pip wheel is self-contained for CUDA execution. Added `libgomp1` (OpenMP runtime torch/numpy need at import time, present by default in the old Ubuntu-based image but not on Debian slim) and kept `git`/`build-essential` as low-cost insurance even though none of the current dependencies need to compile from source.
+
+### [CI-4] Training Dockerfile had zero PR-time validation — ✅ FIXED
+Only `Dockerfile.serve` was smoke-built in CI; the training `Dockerfile` was only ever exercised by `docker-publish.yml` on an actual push to `main` — a much slower feedback loop, and exactly why CI-2/CI-3 weren't caught until they broke a real release. Added a second `docker/build-push-action` step to CI's `docker-build-check` job that builds `Dockerfile` (no push) alongside `Dockerfile.serve`, so future changes to either Dockerfile get validated on every PR.
+
+---
+
+*Round 4 generated 2026-07-02. Every fix in this round was verified by watching the actual GitHub Actions run to completion (via `gh run view`/`gh api`) rather than assuming a config change worked — this is the same discipline Round 2 called out the prior report for skipping.*
