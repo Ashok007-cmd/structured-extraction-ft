@@ -84,7 +84,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build serving image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile.serve
@@ -97,7 +97,7 @@ jobs:
       # had zero PR-time validation and only ever got built on push to main
       # via docker-publish.yml — a much slower feedback loop.
       - name: Build training image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
