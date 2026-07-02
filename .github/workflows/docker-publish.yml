@@ -24,6 +24,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # torch's CUDA wheels + nvidia-* libs are multi-GB; the default runner's
+      # ~14GB free disk isn't enough headroom to build both images without this.
+      - name: Free up runner disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
