@@ -47,6 +47,14 @@ Evaluated on 30 held-out examples across base model / SFT / DPO:
 
 See [docs/report.md](docs/report.md) for full training curves and per-step logs.
 
+> **Scope note:** these numbers are measured on held-out examples from the same synthetic
+> template family used for training/DPO (see `data/generate_dataset.py`). Live-testing against
+> hand-written prose outside that template family shows a real generalization gap — see
+> Round 3 ("Live End-to-End Functional Verification") in
+> [docs/IMPROVEMENT_AND_SECURITY_REPORT.md](docs/IMPROVEMENT_AND_SECURITY_REPORT.md) for a
+> concrete example and root-cause analysis. Documenting this gap, rather than hiding it, is
+> deliberate — it's a large part of what makes the eval trustworthy.
+
 ---
 
 ## Architecture

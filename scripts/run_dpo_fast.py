@@ -32,7 +32,7 @@ bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16
                           bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True)
 
 model = AutoModelForCausalLM.from_pretrained(BASE, quantization_config=bnb,
-                                              torch_dtype=torch.float16,
+                                              dtype=torch.float16,
                                               device_map="auto", trust_remote_code=False)
 model.config.use_cache = False
 model = PeftModel.from_pretrained(model, str(SFT_ADAPTER), is_trainable=True)
@@ -81,7 +81,7 @@ args = DPOConfig(
     eval_steps=25,
     save_strategy="no",
     report_to="none",
-    bf16=False, fp16=True,  # fp16 AMP for smaller logits (GTX1650 supports natively)
+    bf16=torch.cuda.is_bf16_supported(), fp16=not torch.cuda.is_bf16_supported(),
     max_length=768,  # 256 was too short — JSON completions need 300+ tokens
     beta=0.1,
     loss_type="sigmoid",

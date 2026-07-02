@@ -54,7 +54,7 @@ def test_load_quantized_model_and_tokenizer(mock_prep, mock_peft, mock_causal_lm
     mock_causal_lm.from_pretrained.assert_called_once()
     args, kwargs = mock_causal_lm.from_pretrained.call_args
     assert args[0] == "mock-base-path"
-    assert kwargs["torch_dtype"] == torch.float16
+    assert kwargs["dtype"] == torch.float16
     assert kwargs["attn_implementation"] == "sdpa"
     assert kwargs["quantization_config"] is not None
     assert kwargs["trust_remote_code"] is False

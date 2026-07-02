@@ -37,7 +37,7 @@ from trl import SFTConfig, SFTTrainer
 
 sys.path.append(str(Path(__file__).parent.parent.resolve()))
 from scripts.utils.config import SFTConfigData
-from scripts.utils.model_loader import ModelLoader, get_dtype
+from scripts.utils.model_loader import ModelLoader
 
 logging.basicConfig(
     level=logging.INFO,
@@ -163,8 +163,6 @@ def main():
     # ================================================================
     # 6. SFT CONFIG (TRL 1.5.0 uses SFTConfig, not TrainingArguments)
     # ================================================================
-    compute_dtype = get_dtype(cfg.bnb_4bit_compute_dtype)
-
     # Build args dynamically based on eval_strategy
     sft_args = {
         "output_dir": cfg.output_dir,
@@ -191,8 +189,8 @@ def main():
         # which can kill the display server and appear as a system shutdown.
         "dataloader_pin_memory": False,
         "seed": cfg.seed,
-        "bf16": compute_dtype == torch.bfloat16,
-        "fp16": compute_dtype == torch.float16,
+        "bf16": torch.cuda.is_bf16_supported(),
+        "fp16": not torch.cuda.is_bf16_supported(),
         "logging_first_step": True,
     }
 

@@ -16,6 +16,8 @@ import random
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from scripts.utils.prompts import SYSTEM_PROMPT, build_user_message
+
 random.seed(42)
 
 # ---------------------------------------------------------------------------
@@ -507,18 +509,10 @@ def generate_sft_dataset(num_examples: int = 5000,
         if ex is None:
             continue
 
-        # Format as chat messages for instruct model
-        system_prompt = (
-            "You are a structured data extraction assistant. "
-            "Extract all entities, relationships, dates, financials, and metrics from the text "
-            "and output them as a structured JSON object. Follow the JSON schema precisely. "
-            "Do NOT include any text outside the JSON."
-        )
-
         # The full chat messages
         messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Extract structured data from this text:\n\n{ex['text']}"},
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_user_message(ex['text'])},
             {"role": "assistant", "content": ex['json_string']},
         ]
 
@@ -581,16 +575,9 @@ def generate_dpo_example(sft_example: Dict) -> Optional[Dict]:
     correct_json = sft_example["output_json"]
     correct_str = json.dumps(correct_json, ensure_ascii=False)
 
-    system_prompt = (
-        "You are a structured data extraction assistant. "
-        "Extract all entities, relationships, dates, financials, and metrics from the text "
-        "and output them as a structured JSON object. Follow the JSON schema precisely. "
-        "Do NOT include any text outside the JSON."
-    )
-
     prompt = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"Extract structured data from this text:\n\n{text}"},
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": build_user_message(text)},
     ]
 
     # Generate a "rejected" version with deliberate errors

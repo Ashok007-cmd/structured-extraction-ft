@@ -17,17 +17,12 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from scripts.utils.json_utils import extract_json
 from scripts.utils.model_loader import ModelLoader
+from scripts.utils.prompts import SYSTEM_PROMPT, build_user_message
 from serving.settings import Settings
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent.parent.resolve() / "data" / "schemas" / "extraction_schema.json"
-
-EXTRACTION_PROMPT = (
-    "Extract structured information from the following text as a single "
-    "JSON object with keys: event_type, entities, dates, financials, "
-    "relationships, metrics. Respond with JSON only.\n\nText:\n{text}"
-)
 
 
 def _load_schema() -> Optional[dict]:
@@ -91,7 +86,10 @@ class ExtractionModel:
 
         start = time.perf_counter()
 
-        messages = [{"role": "user", "content": EXTRACTION_PROMPT.format(text=text)}]
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_user_message(text)},
+        ]
         prompt_text = self.tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )

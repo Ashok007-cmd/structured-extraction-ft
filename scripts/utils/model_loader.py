@@ -73,7 +73,7 @@ class ModelLoader:
             quantization_config=bnb_config,
             device_map="auto",
             trust_remote_code=trust_remote_code,
-            torch_dtype=compute_dtype,
+            dtype=compute_dtype,
             attn_implementation=attn_implementation,
         )
 

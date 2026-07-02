@@ -186,9 +186,6 @@ def main():
     train_dataset = train_dataset.map(format_dpo)
     eval_dataset = eval_dataset.map(format_dpo)
 
-    from scripts.utils.model_loader import get_dtype
-    compute_dtype = get_dtype(cfg.bnb_4bit_compute_dtype)
-
     # ================================================================
     # 6. DPO CONFIG (TRL DPOConfig inherits from TrainingArguments)
     # ================================================================
@@ -216,8 +213,8 @@ def main():
         report_to=cfg.report_to,
         remove_unused_columns=cfg.remove_unused_columns,
         seed=cfg.seed,
-        bf16=compute_dtype == torch.bfloat16,
-        fp16=compute_dtype == torch.float16,
+        bf16=torch.cuda.is_bf16_supported(),
+        fp16=not torch.cuda.is_bf16_supported(),
         logging_first_step=True,
         # Pinned memory locks RAM pages that cannot be swapped — keeps False to avoid
         # exhausting the limited swap on low-RAM laptops and triggering the OOM killer.
