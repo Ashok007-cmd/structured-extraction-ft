@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # torch's CUDA wheels + nvidia-* libs are multi-GB; the default runner's
       # ~14GB free disk isn't enough headroom to build both images without this.
