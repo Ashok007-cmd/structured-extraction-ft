@@ -12,6 +12,7 @@ Endpoints:
 """
 
 import asyncio
+import hmac
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -52,7 +53,7 @@ def _check_api_key(
     settings = request.app.state.settings
     if settings.api_key is None:
         return  # auth disabled
-    if credentials is None or credentials.credentials != settings.api_key:
+    if credentials is None or not hmac.compare_digest(credentials.credentials, settings.api_key):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",
@@ -138,8 +139,12 @@ async def readyz(request: Request) -> ReadyResponse:
 
 
 @app.get("/metrics", tags=["ops"])
-async def metrics() -> Response:
-    """Prometheus metrics endpoint."""
+async def metrics(_auth: None = Security(_check_api_key)) -> Response:
+    """Prometheus metrics endpoint.
+
+    Gated by the same API key as /v1/extract when EXTRACT_API_KEY is set,
+    since request counts and latency percentiles are internal information.
+    """
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

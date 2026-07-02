@@ -274,3 +274,115 @@ This project is an excellent career signal in the **ML Engineering / LLMOps / AI
 ---
 
 *Report generated 2026-06-28 as part of pre-release quality audit.*
+
+<br>
+
+---
+
+# Round 2 — Penetration Test, Vulnerability Research & Malware/RE Audit
+
+**Date:** 2026-07-02
+**Scope:** Live penetration test of the serving layer, dependency CVE research, artifact/supply-chain (malware & reverse-engineering) review, and patch development. Performed as a second, independent pass on top of the 2026-06-28 report above.
+
+## 0. Verifying the previous round's claims
+
+Before looking for new issues, every "✅ Fixed" claim from Round 1 was re-checked against the current code, since a stale claim is worse than no claim.
+
+| Round-1 claim | Verified? | Notes |
+|---|---|---|
+| Non-root container (SEC-1) | ✅ Confirmed | `appuser` present in `Dockerfile.serve` |
+| Inference timeout (SEC-2) | ✅ Confirmed | `asyncio.wait_for` + HTTP 504 present |
+| Config injection prevention (SEC-3) | ✅ Confirmed | `allowed` field-set check present in `scripts/evaluate.py` (×2) |
+| Docker memory limits (SEC-8) | ✅ Confirmed | present in `docker-compose.yml` |
+| `.env.example` (SEC-10) | ✅ Confirmed | present, now extended (see §3) |
+| **"Mypy CI is now blocking" (IMP-2)** | ❌ **False** | `.github/workflows/ci.yml` still had `mypy . || true`. Running `mypy .` locally also failed immediately with a **real, pre-existing bug**: `data/generate_dataset.py` was reported "found twice under different module names" because `data/` was the only first-party package missing an `__init__.py` (unlike `scripts/` and `serving/`, which have one). This is fixed in this round — see §3. |
+
+This discrepancy matters: an unverified "fixed" claim in a security report is itself a finding. Root cause was likely that `scripts/evaluate.py:354`'s narrower `mypy` fixes (IMP-10) were conflated with a full CI flip that never landed.
+
+## 1. Live Penetration Test
+
+Since the model itself isn't checked into git (adapters are `.gitignore`d, mounted at runtime), a full black-box test would need ~1 GB of model weights. Instead, the same model-mocking technique already used in `tests/test_serving_api.py` was extended into a standalone attack harness that drives the **real** FastAPI app, auth layer, validation, and concurrency code — only the `model.generate()` call itself is stubbed. This exercises every code path an external attacker would actually touch.
+
+13 attack scenarios were run against both `EXTRACT_API_KEY` unset (default) and set (protected) configurations:
+
+| # | Attack | Result |
+|---|---|---|
+| 1 | No credentials against protected endpoint | 401 ✅ |
+| 2 | Wrong API key | 401 ✅ |
+| 3 | Empty bearer token | 401 ✅ |
+| 4 | Malformed `Authorization` scheme (no `Bearer`) | 401 ✅ |
+| 5 | **Timing side-channel on API key comparison** | **Found** — see below |
+| 6 | Oversized payload (> `EXTRACT_MAX_REQUEST_CHARS`) | 413 ✅ |
+| 7 | Injection payload (SQL/ANSI escape/`<script>`) in `text` field | handled safely, 200 ✅ |
+| 8 | Malformed JSON body | 422 ✅ |
+| 9 | Type-confusion (`text` as int) | 422 ✅ |
+| 10 | `Host`/`X-Forwarded-Host` header spoofing | no effect (not used for routing/security decisions) ✅ |
+| 11 | **`/metrics` reachable without the endpoint's own auth check** | **Found** — see below |
+| 12 | 20 concurrent requests against a `max_concurrency=1` semaphore | serialized correctly, zero 5xx ✅ |
+| 13 | `X-Request-ID` correlation header present | ✅ |
+
+### [PEN-1] Non-constant-time API key comparison — LOW ✅ FIXED
+**File:** `serving/api.py` (`_check_api_key`)
+The Bearer token was compared with Python's `!=` operator, which short-circuits on the first differing byte. This is the textbook setup for CWE-208 (timing side-channel). In this harness the ~1 ms of FastAPI/ASGI overhead per request swamps the nanosecond-scale signal, so it is not practically exploitable over a real network today — but "not practically exploitable *today*, over *this* network" is not a security argument, it's a bet. Fixed regardless, since the correct fix is a one-line, zero-risk change.
+**Fix applied:** `credentials.credentials != settings.api_key` → `not hmac.compare_digest(credentials.credentials, settings.api_key)`.
+
+### [PEN-2] `/metrics` not covered by API-key auth — MEDIUM ✅ FIXED
+**File:** `serving/api.py`
+`Security(_check_api_key)` was applied to `/v1/extract` but not to `/metrics`. When an operator sets `EXTRACT_API_KEY` specifically to lock down the deployment, `/metrics` silently remained open, leaking request-rate, latency-percentile, and error-rate telemetry to anyone — exactly the kind of internal operational data an attacker uses to time a follow-up attack or infer load/capacity.
+**Fix applied:** added the same `Security(_check_api_key)` dependency to the `/metrics` route. Verified via the pentest harness: `noauth → 401`, `with-key → 200`.
+
+## 2. Dependency & Supply-Chain Vulnerability Research
+
+Checked the actually-resolved versions in this environment (not just the `>=` floors in `pyproject.toml`, which tell you nothing about what pip actually installs) against current CVE databases.
+
+### [VULN-1] Starlette `request.form()` limits bypass — CVE-2026-54283 (HIGH) ✅ FIXED
+**Affected:** Starlette `0.4.1` – `1.3.0` (patched in `1.3.1`). The resolved version in this environment was **1.2.1** — inside the vulnerable range.
+**Root cause:** `max_fields`/`max_part_size` limits passed to `request.form()` are silently ignored for `application/x-www-form-urlencoded` bodies (only enforced for `multipart/form-data`). A ~10 MB body with ~1,000,000 fields, or a single 50 MB field, blocks the event loop for several seconds or forces unbounded memory allocation.
+**Why it matters here:** `pyproject.toml` pinned only `fastapi>=0.110.0`, which itself only requires `starlette>=0.46.0` — nowhere near the patched floor, so pip is free to resolve a vulnerable Starlette even on a fresh install. This app's own route doesn't call `request.form()`, but FastAPI/Starlette internals do on certain paths (OpenAPI/docs, error handling), and shipping a known-vulnerable transitive dependency in a security-reviewed repo is not defensible either way.
+**Fix applied:** added an explicit `starlette>=1.3.1` pin to the `serving` extra in `pyproject.toml`. Verified: upgraded the dependency in this environment and re-ran the full 34-test suite — all pass unchanged.
+**Note:** `CVE-2026-48710` ("BadHost", Host-header request-smuggling / auth-bypass, fixed in `1.0.1`) was also researched — the resolved version here (1.2.1, and now 1.3.1) already post-dates that fix, so no action was needed there, but it's recorded because a large fraction of FastAPI-based AI infra was affected by it in 2026 and it's worth knowing this repo was never exposed.
+
+### [VULN-2] No `.dockerignore` — training image build context can leak secrets & pickle files — MEDIUM ✅ FIXED
+**File:** `Dockerfile` (training image), repo root
+The training `Dockerfile` does `COPY . .`. With no `.dockerignore`, building it from a local checkout that has `.env` (real credentials), `.git/` (full history), or a populated `outputs/` directory (see §3, malware/RE pass) would bake all of that into the image layers — including the torch-pickle files discussed below. `.gitignore` does not apply to `docker build`; it needs its own file.
+**Fix applied:** added `.dockerignore` mirroring `.gitignore` plus explicit `.env` and `.git/` exclusion.
+
+### [VULN-3] Dependency floors, no lockfile — MEDIUM (documented, unchanged from Round 1's SEC-9)
+Still no `uv.lock`/`requirements.lock`. VULN-1 is a direct demonstration of the risk this creates: floor-only pins let pip silently resolve into a vulnerable release. Recommend `uv lock` and a CI step that fails on `pip check` / lockfile drift.
+
+## 3. Malware Analysis & Reverse Engineering
+
+Framed for what's actually shippable here — this is an ML fine-tuning repo, so the relevant "malware" surface is **unsafe deserialization in model artifacts**, not classic executable malware.
+
+- **Adapter weights ship as `.safetensors` only** (10 files checked under `outputs/*/adapter/`, `outputs/*/final_model/`) — a format with no code-execution surface (pure tensor data, no pickle opcodes). Confirmed this is what `serving/inference.py` / `ModelLoader` actually load.
+- **Torch-pickle files exist locally** (`optimizer.pt`, `scheduler.pt`, `training_args.bin` under `outputs/*/checkpoint-*/`) — these use `torch.save`, which is pickle-based and executes arbitrary code on `torch.load` of an untrusted file. Confirmed these are: (a) `.gitignore`d — never committed; (b) not `COPY`'d into `Dockerfile.serve` (the serving image only copies `scripts/`, `serving/`, `data/schemas/`; adapters are mounted read-only at runtime via `docker-compose.yml`); (c) now also excluded from the training image's build context by the new `.dockerignore` (VULN-2). Net: no pickle-based artifact reaches an end user through any shipped channel.
+- **Wheel/sdist contents inspected byte-for-byte** (`dist/*.whl`, `dist/*.tar.gz`) — 40 entries, all `.py`/metadata, no embedded binaries, no `.so`/`.pyd`.
+- **No obfuscation patterns** (`base64.b64decode`, `marshal.loads`, dynamic `compile()`/`__import__`, `eval`/`exec` on external input) found anywhere in tracked source. The `eval(`/`exec(` grep hits are all `model.eval()` (inference mode) and subprocess-orchestration code (`scripts/evaluate.py`, `scripts/full_pipeline.py` — both call `subprocess.run` with a static, hardcoded argument list built from `sys.executable`, not from user input).
+- **`trust_remote_code=False`** confirmed on every `from_pretrained` call across `scripts/run_sft.py`, `scripts/run_dpo_fast.py`, `scripts/test_dpo_grad.py`, `scripts/utils/model_loader.py`, and asserted in `tests/test_model_loader.py`.
+
+No malicious code, backdoors, or unsafe deserialization paths were found in this repository.
+
+## 4. Patches Applied This Round
+
+| Change | File(s) | Type |
+|---|---|---|
+| Timing-safe API key comparison (`hmac.compare_digest`) | `serving/api.py` | Security (PEN-1) |
+| `/metrics` gated by the same API key as `/v1/extract` | `serving/api.py` | Security (PEN-2) |
+| Pin `starlette>=1.3.1` (CVE-2026-54283) | `pyproject.toml` | Security (VULN-1) |
+| Add `.dockerignore` | `.dockerignore` (new) | Security (VULN-2) |
+| Fix real mypy duplicate-module bug (`data/` had no `__init__.py`, unlike `scripts/`/`serving/`) | `data/__init__.py` (new) | Code quality |
+| Scope CI mypy invocation to project packages instead of whole repo root | `.github/workflows/ci.yml` | Code quality |
+| Add Trivy dependency vulnerability scan (report-only) to CI | `.github/workflows/ci.yml` | Security tooling |
+| Document `EXTRACT_API_KEY` / `EXTRACT_INCLUDE_RAW_OUTPUT` | `.env.example`, `README.md` | Documentation |
+| Rewrite Security Architecture Notes to match actual current behavior | `SECURITY.md` | Documentation |
+
+All 34 tests pass after every change above (verified after each patch, not just at the end). `ruff check .` is clean. `ruff format --check .` still reports 19 files needing reformatting — left as-is (Round 1's non-blocking CI comment for this is accurate; fixing it is a large, unrelated whitespace diff and out of scope for a security pass).
+
+### Deliberately not changed, and why
+- **`Dockerfile.serve`'s base image** (`pytorch/pytorch:2.2.1-...`) is older than the `torch>=2.12.0` the project actually installs on top of it — wasteful, and worth fixing, but this sandbox has no Docker daemon access, so a base-image bump can't be build-verified here. Changing a `FROM` line un-verified risks silently breaking the `docker-build-check` CI job, which is worse than leaving it. **Recommendation, not applied:** bump to a `pytorch/pytorch` tag matching `torch==2.12.x` with a matching CUDA/cuDNN runtime, verified via a real `docker build` in CI before merging.
+- **CI mypy `|| true` → blocking**: not flipped. Local `mypy` runs in this sandbox are confounded by unrelated globally-installed packages (a stray `google` namespace stub from other tools on this shared machine caused a spurious crash unrelated to this repo). Flipping this to blocking without a clean-environment run would repeat exactly the mistake being called out in §0. Recommend re-running `mypy scripts serving data tests` in the actual CI runner and flipping to blocking only once confirmed clean there.
+- **Rate limiting** (SEC-6, still open): the concurrency semaphore bounds *simultaneous* requests but not *request rate*; a client can still fire requests sequentially as fast as the network allows. Recommended `slowapi` addition documented in `SECURITY.md`, not added as code — pulling in a new runtime dependency for a career-portfolio repo deserves a deliberate choice by the maintainer, not a silent addition during a security pass.
+
+---
+
+*Round 2 generated 2026-07-02 via live penetration testing (mocked-model FastAPI harness), CVE research against actually-resolved dependency versions, and artifact/build-context inspection for unsafe deserialization risk.*

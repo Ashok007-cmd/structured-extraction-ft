@@ -1,0 +1,35 @@
+# Never leak secrets or full git history into an image build context.
+.env
+.git/
+.github/
+
+# Model weights, checkpoints, training artifacts (large; mounted at runtime, not baked in)
+outputs/
+data/sft_dataset/
+data/dpo_dataset/
+*.safetensors
+*.pt
+*.bin
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Knowledge graph cache
+.code-review-graph/
+
+# Scratch / logs
+scratch/
+*.log
+
+# Packaging / local build output
+build/
+dist/
+
+loadtest_report*.json

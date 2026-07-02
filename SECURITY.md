@@ -46,10 +46,16 @@ Areas of particular interest for security review:
 | Concurrency cap | `EXTRACT_MAX_CONCURRENCY` semaphore |
 | No arbitrary code | `trust_remote_code=False` in all model loading paths |
 | Config validation | Only known dataclass fields accepted from YAML overrides |
+| Optional API key auth | `EXTRACT_API_KEY` gates `/v1/extract` and `/metrics` via a Bearer token, compared with `hmac.compare_digest` (constant-time) |
+| Build context hygiene | `.dockerignore` excludes `.env`, `.git/`, and pickle-based checkpoint files from image builds |
+| Dependency scanning | Trivy filesystem scan runs in CI (report-only) |
 
-In production, the API should be placed behind a reverse proxy (nginx, Caddy) or
-API gateway with authentication (API keys, mTLS) — the current serving layer does
-not include authentication by design to keep the inference path dependency-free.
+If `EXTRACT_API_KEY` is left unset (the default), the API runs without
+authentication — suitable only for private/internal deployments, or when placed
+behind a reverse proxy (nginx, Caddy) or API gateway that handles auth (API keys,
+mTLS) itself. For any internet-facing deployment, set `EXTRACT_API_KEY` and add a
+per-IP rate limiter (e.g. `slowapi`) in front of the concurrency semaphore, which
+only bounds *simultaneous* requests, not request *rate*.
 
 ## Disclosure Policy
 

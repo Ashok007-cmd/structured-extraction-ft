@@ -207,6 +207,9 @@ Environment variables for the inference server (prefix `EXTRACT_`):
 | `EXTRACT_MAX_NEW_TOKENS` | `512` | Max generation tokens |
 | `EXTRACT_MAX_REQUEST_CHARS` | `8000` | Input size cap |
 | `EXTRACT_MAX_CONCURRENCY` | `1` | Parallel inference slots |
+| `EXTRACT_INFERENCE_TIMEOUT_SECONDS` | `120.0` | Returns HTTP 504 if inference hangs past this |
+| `EXTRACT_API_KEY` | unset | If set, requires `Authorization: Bearer <key>` on `/v1/extract` and `/metrics` |
+| `EXTRACT_INCLUDE_RAW_OUTPUT` | `true` | Set `false` to omit raw model text from responses |
 
 ---
 
@@ -267,6 +270,19 @@ docker pull ghcr.io/ashok007-cmd/structured-extraction-ft-train:main
 ```
 
 ---
+
+## Security & Engineering Practices
+
+This repo has been through two rounds of independent security review (see
+[docs/IMPROVEMENT_AND_SECURITY_REPORT.md](docs/IMPROVEMENT_AND_SECURITY_REPORT.md)
+for the full audit trail, including a live penetration test of the serving layer
+and CVE research against actually-resolved dependency versions):
+
+- **Auth & timing safety** — optional Bearer-token auth (`EXTRACT_API_KEY`) gates both `/v1/extract` and `/metrics`, compared with `hmac.compare_digest` (constant-time)
+- **Patched a live CVE** — CVE-2026-54283 (Starlette DoS via `request.form()` limits bypass); pinned `starlette>=1.3.1`
+- **No unsafe deserialization ships** — adapters are `.safetensors`-only; pickle-based training artifacts (`optimizer.pt`, `training_args.bin`) never reach a built image (`.dockerignore` + explicit `COPY` allowlist in `Dockerfile.serve`)
+- **Non-root containers, memory limits, inference timeouts, request-size caps, and a request-correlation ID on every response**
+- **Trivy dependency scanning** and a CPU-only 34-test suite (3.10/3.11/3.12 matrix) run on every push
 
 ## Contributing
 

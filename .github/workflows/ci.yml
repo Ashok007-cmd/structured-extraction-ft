@@ -26,7 +26,7 @@ jobs:
         run: ruff format --check . || true  # non-blocking until code is fully formatted
 
       - name: Mypy type-check
-        run: mypy . || true  # non-blocking until type coverage improves
+        run: mypy scripts serving data tests || true  # non-blocking until type coverage improves; scoped to project packages (was `mypy .`, which also walked .venv/dist/outputs)
 
   test:
     name: Test Suite (CPU-only)
@@ -51,6 +51,20 @@ jobs:
         run: |
           chmod +x scripts/run_tests.sh
           systemd-run --user --scope -p MemoryMax=2G ./scripts/run_tests.sh || ./scripts/run_tests.sh
+
+  dependency-scan:
+    name: Dependency Vulnerability Scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "0"  # report-only for now; flip to "1" once the project has triaged its baseline
 
   docker-build-check:
     name: Docker Build Smoke Test
